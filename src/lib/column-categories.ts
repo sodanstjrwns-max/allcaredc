@@ -16,7 +16,8 @@ export function defaultCategories(): ColumnCategory[] {
   return COLUMN_CATEGORIES.map((c, i) => ({ slug: c.slug, name: c.name, sort: i }))
 }
 
-function normalize(list: ColumnCategory[]): ColumnCategory[] {
+// 정렬·번호 정리 (비포애프터 카테고리 lib/case-categories.ts 도 같이 씀)
+export function normalizeCategories(list: ColumnCategory[]): ColumnCategory[] {
   return list
     .filter(c => c && typeof c.slug === 'string' && typeof c.name === 'string' && c.slug && c.name)
     .map((c, i) => ({ slug: c.slug, name: c.name, sort: typeof c.sort === 'number' ? c.sort : i }))
@@ -28,13 +29,13 @@ function normalize(list: ColumnCategory[]): ColumnCategory[] {
 export async function getColumnCategories(env: Bindings): Promise<ColumnCategory[]> {
   try {
     const stored = await r2Get<ColumnCategory[]>(env, KEY)
-    if (Array.isArray(stored) && stored.length) return normalize(stored)
+    if (Array.isArray(stored) && stored.length) return normalizeCategories(stored)
   } catch {}
   return defaultCategories()
 }
 
 export async function saveColumnCategories(env: Bindings, list: ColumnCategory[]): Promise<ColumnCategory[]> {
-  const clean = normalize(list)
+  const clean = normalizeCategories(list)
   await r2Put(env, KEY, clean)
   return clean
 }

@@ -11,6 +11,7 @@ import { EncyclopediaPage, EncyclopediaDetailPage } from './pages/encyclopedia'
 import { ENCYCLOPEDIA_MERGED } from './data/encyclopedia-terms'
 import { ColumnIndex, ColumnDetail, Column, COLUMN_PER } from './pages/column'
 import { getColumnCategories } from './lib/column-categories'
+import { getCaseCategories } from './lib/case-categories'
 import { NoticeIndex, NoticeDetail, Notice, allActivePopupNotices, popupOrd, PREVIEW_TOKEN_RE } from './pages/notice'
 import { EventIndex, EventDetail, EventItem, popupEvents } from './pages/event'
 import { MissionPage, DirectionsPage, PricingPage } from './pages/static-pages'
@@ -382,9 +383,10 @@ app.get('/uploads/columns/:file', async (c) => {
 // ── 비포애프터 ──
 app.get('/cases', async (c) => {
   const member = await getMember(c)
-  const cases = await listPublic<CaseItem>(c.env, 'cases')
+  // 분야 필터 = 관리자 '비포애프터 카테고리' 목록 순서·이름 (2026-12-04)
+  const [cases, cats] = await Promise.all([listPublic<CaseItem>(c.env, 'cases'), getCaseCategories(c.env)])
   const page = Math.max(1, parseInt(c.req.query('page') || '1') || 1)
-  return c.html(CasesPage(cases, !!member, { cat: c.req.query('cat'), doctor: c.req.query('doctor'), page }).toString())
+  return c.html(CasesPage(cases, !!member, { cat: c.req.query('cat'), doctor: c.req.query('doctor'), page }, cats).toString())
 })
 // 진료사례 개별 페이지 — 텍스트 공개 색인, After 사진은 로그인 회원만 (/api/case-image 게이트 그대로)
 app.get('/cases/:id', async (c) => {
@@ -399,7 +401,7 @@ app.get('/cases/:id', async (c) => {
     relCols = (await listPublic<Column>(c.env, 'columns')).filter(x => x.published && colCats.includes(x.category))
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 3).map(x => ({ slug: x.slug, title: x.title }))
   } catch {}
-  return c.html(CaseDetailPage(item, !!member, siblings, relCols).toString())
+  return c.html(CaseDetailPage(item, !!member, siblings, relCols, await getCaseCategories(c.env)).toString())
 })
 // 케이스 이미지 — After는 로그인 게이팅 (2차 보호)
 app.get('/api/case-image/:id/:type', async (c) => {

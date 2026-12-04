@@ -1,9 +1,10 @@
 import { html, raw } from 'hono/html'
 import { STYLE_V, APP_V } from '../lib/asset-version'
-import { CLINIC, TREATMENTS, DOCTORS, COLUMN_CATEGORIES, columnCategoryName, type PriceGroup, type ColumnCategory } from '../data/clinic'
+import { CLINIC, DOCTORS, COLUMN_CATEGORIES, columnCategoryName, type PriceGroup, type ColumnCategory } from '../data/clinic'
 import { eventStatus, popupEvents } from './event'
 import { POPUP_MAX, kstToday, allActivePopupNotices } from './notice'
 import { isLive, msToKstInput } from '../lib/store'
+import { caseCategoryName, defaultCaseCategories, type CaseCategory } from '../lib/case-categories'
 import { type Schedule, daysInMonth, stateOf, defaultState, scheduleVersion, isHoliday, DAY_STATES, CAL_W, CAL_H, CUSTOM_LABEL_MAX } from '../lib/schedule'
 
 // ── 게시 상태 · 예약 발행 공통 (2026-11-04 원장 요청) ──
@@ -95,6 +96,7 @@ function adminShell(active: string, title: string, content: any) {
     ['stats', '사이트 통계', 'chart-line', '/admin/stats'],
     ['reservations', '예약 관리', 'calendar-check', '/admin/reservations'],
     ['cases', '비포애프터', 'images', '/admin/cases'],
+    ['case-categories', '비포애프터 카테고리', 'tags', '/admin/case-categories'],
     ['columns', '원장 칼럼', 'pen-nib', '/admin/columns'],
     ['column-categories', '칼럼 카테고리', 'tags', '/admin/column-categories'],
     ['notices', '공지사항', 'bullhorn', '/admin/notices'],
@@ -279,6 +281,7 @@ export function AdminDashboard(stats: {
         <a href="/admin/cases/new" class="btn btn-primary btn-sm"><i class="fa-solid fa-plus"></i> 비포애프터 등록</a>
         <a href="/admin/columns/new" class="btn btn-outline btn-sm"><i class="fa-solid fa-pen"></i> 칼럼 작성</a>
         <a href="/admin/column-categories" class="btn btn-outline btn-sm"><i class="fa-solid fa-tags"></i> 칼럼 카테고리</a>
+        <a href="/admin/case-categories" class="btn btn-outline btn-sm"><i class="fa-solid fa-tags"></i> 비포애프터 카테고리</a>
         <a href="/admin/notices/new" class="btn btn-outline btn-sm"><i class="fa-solid fa-bullhorn"></i> 공지 작성</a>
         <a href="/admin/events/new" class="btn btn-outline btn-sm"><i class="fa-solid fa-gift"></i> 이벤트 작성</a>
         <a href="/admin/reservations" class="btn btn-outline btn-sm"><i class="fa-solid fa-calendar"></i> 예약 확인</a>
@@ -458,16 +461,16 @@ export function AdminMembers(users: any[]) {
 }
 
 // ── 비포애프터 관리 ──
-export function AdminCases(items: any[], views: Record<string, number> = {}) {
+export function AdminCases(items: any[], views: Record<string, number> = {}, cats: CaseCategory[] = defaultCaseCategories()) {
   return adminShell('cases', '비포애프터', html`
-    <div class="admin-head"><h1>비포애프터</h1><a href="/admin/cases/new" class="btn btn-primary btn-sm"><i class="fa-solid fa-plus"></i> 새 사례</a></div>
+    <div class="admin-head"><h1>비포애프터</h1><div style="display:flex;gap:8px"><a href="/admin/case-categories" class="btn btn-outline btn-sm"><i class="fa-solid fa-tags"></i> 카테고리 관리</a><a href="/admin/cases/new" class="btn btn-primary btn-sm"><i class="fa-solid fa-plus"></i> 새 사례</a></div></div>
     <div class="admin-card">
       ${items.length === 0 ? html`<p style="color:var(--gray-600);text-align:center;padding:40px">등록된 사례가 없습니다.</p>` : html`
       <p style="font-size:13px;color:var(--gray-600);margin-bottom:10px">전체 ${items.length}건 · 공개 ${items.filter(x => isLive(x)).length}건</p>
       <table><thead><tr><th>등록일</th><th>제목</th><th>진료</th><th>나이/성별</th><th>담당</th><th>조회수</th><th>상태</th><th>관리</th></tr></thead><tbody>
       ${raw(items.map(c => `<tr>
         <td>${new Date(c.createdAt).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' })}</td>
-        <td><strong>${c.title}</strong></td><td>${TREATMENTS.find(t=>t.slug===c.category)?.name||c.category}</td>
+        <td><strong>${c.title}</strong></td><td>${esc(caseCategoryName(c.category, cats))}</td>
         <td>${c.ageGroup || '-'} ${c.gender || ''}</td><td>${DOCTORS.find(d=>d.slug===c.doctor)?.name||'-'}</td>
         <td><i class="fa-regular fa-eye" style="color:var(--gray-600);font-size:12px"></i> ${views[c.id] || 0}</td>
         <td>${pubBadge(c)}</td>
@@ -478,10 +481,14 @@ export function AdminCases(items: any[], views: Record<string, number> = {}) {
 }
 
 // ── 비포애프터 등록/수정 폼 (item 있으면 수정 모드) ──
-export function AdminCaseForm(item?: any) {
+export function AdminCaseForm(item?: any, cats: CaseCategory[] = defaultCaseCategories()) {
   const edit = !!item
   const it = item || {}
   const sel = (v: string, cur: any) => (String(cur || '') === v ? ' selected' : '')
+  // 기존 사례의 category가 목록에 없는 slug라면 선택지에 그대로 남겨 값이 유실되지 않게 한다 (칼럼 폼과 같은 방식)
+  const catOptions: CaseCategory[] = (it.category && !cats.some(x => x.slug === it.category))
+    ? [...cats, { slug: it.category, name: `${caseCategoryName(it.category, cats)} (목록에 없음)` }]
+    : cats
   // 사진 필드: 수정 시 기존 파일 유무 안내 + 미리보기
   const photoField = (name: string, label: string) => {
     const has = !!it[name]
@@ -498,7 +505,7 @@ export function AdminCaseForm(item?: any) {
       <form method="POST" action="${edit ? `/admin/cases/${it.id}/edit` : '/admin/cases/new'}" enctype="multipart/form-data">
         <div class="grid-2" style="gap:18px;align-items:start">
           <div class="field"><label>제목 <span class="req">*</span></label><input name="title" required placeholder="예: 다수 치아 상실 임플란트 케이스" value="${raw(String(it.title || '').replace(/"/g, '&quot;'))}"></div>
-          <div class="field"><label>진료 카테고리 <span class="req">*</span></label><select name="category" required><option value="">선택</option>${raw(TREATMENTS.map(t => `<option value="${t.slug}"${sel(t.slug, it.category)}>${t.name}</option>`).join(''))}</select></div>
+          <div class="field"><label>진료 카테고리 <span class="req">*</span> <a href="/admin/case-categories" style="font-weight:500;color:var(--gray-400);font-size:12px;margin-left:6px"><i class="fa-solid fa-tags"></i> 카테고리 관리</a></label><select name="category" required><option value="">선택</option>${raw(catOptions.map(t => `<option value="${esc(t.slug)}"${sel(t.slug, it.category)}>${esc(t.name)}</option>`).join(''))}</select></div>
         </div>
         <div class="field"><label>케이스 설명</label><textarea name="description" placeholder="치료 내용을 간단히 적어주세요.">${it.description || ''}</textarea></div>
         <div class="grid-2" style="gap:18px;align-items:start">
@@ -1299,6 +1306,78 @@ export function AdminColumnCategories(cats: ColumnCategory[], usage: Record<stri
     <div class="admin-card">
       <h2 style="font-size:1.2rem;margin-bottom:16px"><i class="fa-solid fa-plus" style="color:var(--brand-accent)"></i> 카테고리 추가</h2>
       <form method="POST" action="/admin/column-categories/new" style="display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end">
+        <div class="field" style="margin:0"><label>표기명 <span class="req">*</span></label>
+          <input type="text" name="name" id="catName" required maxlength="30" placeholder="예: 소아치과"></div>
+        <div class="field" style="margin:0"><label>slug (주소용 영문, 비우면 자동) <span style="font-weight:500;color:var(--gray-400);font-size:12px">소문자·숫자·하이픈 2~30자</span></label>
+          <input type="text" name="slug" id="catSlug" maxlength="30" pattern="[a-z0-9-]{2,30}" placeholder="예: pediatric"></div>
+        <button type="submit" class="btn btn-primary"><i class="fa-solid fa-plus"></i> 추가</button>
+      </form>
+      <p style="font-size:12.5px;color:var(--gray-400);margin-top:10px">slug는 한 번 정하면 바꿀 수 없습니다(주소·검색 색인에 사용). 영문 이름은 그대로, 한글 이름은 로마자로 자동 변환됩니다.</p>
+    </div>
+    <script>${raw(`
+    (function(){
+      var name=document.getElementById('catName'), slug=document.getElementById('catSlug'); if(!name||!slug) return;
+      var touched=false; slug.addEventListener('input',function(){ touched=slug.value.length>0; });
+      name.addEventListener('input',function(){
+        if(touched) return;
+        var s=name.value.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,30);
+        slug.value=s.length>=2?s:'';
+      });
+    })();
+    `)}</script>
+  `)
+}
+
+// ── 비포애프터 카테고리 관리 (2026-12-04 권민수 원장 요청: 칼럼 카테고리와 같은 화면) ──
+//   usage: slug별 사례 수(임시저장·비공개 포함) — 1건 이상이면 삭제 비활성
+export function AdminCaseCategories(cats: CaseCategory[], usage: Record<string, number>, msg?: { ok?: string; error?: string }) {
+  const last = cats.length - 1
+  return adminShell('case-categories', '비포애프터 카테고리', html`
+    <div class="admin-head">
+      <h1>비포애프터 카테고리</h1>
+      <a href="/admin/cases" class="btn btn-outline btn-sm"><i class="fa-solid fa-images"></i> 사례 목록</a>
+    </div>
+    ${msg?.ok ? html`<div style="background:#e6f7f5;color:#0d8174;padding:12px 16px;border-radius:10px;margin-bottom:18px;font-size:14px"><i class="fa-solid fa-circle-check"></i> ${msg.ok}</div>` : ''}
+    ${msg?.error ? html`<div style="background:#fdecea;color:#c0392b;padding:12px 16px;border-radius:10px;margin-bottom:18px;font-size:14px"><i class="fa-solid fa-triangle-exclamation"></i> ${msg.error}</div>` : ''}
+
+    <div class="admin-card" style="margin-bottom:18px">
+      <p style="font-size:14px;color:var(--gray-600);margin:0;line-height:1.7">
+        <i class="fa-solid fa-circle-info" style="color:var(--brand-accent)"></i>
+        비포애프터 등록 화면의 <strong>진료 카테고리</strong> 선택지와 <strong>/cases</strong> 분야 필터가 이 목록 순서대로 노출됩니다(필터에는 사례가 있는 카테고리만 보입니다).
+        <strong>이름 변경</strong>은 표기명만 바뀌고 기존 사례의 분류(주소 <code>?cat=slug</code>)는 그대로 유지됩니다.
+        사례가 1건 이상 속한 카테고리는 삭제할 수 없습니다(먼저 해당 사례의 카테고리를 옮겨 주세요).
+      </p>
+    </div>
+
+    <div class="admin-card">
+      <table><thead><tr><th style="width:90px">순서</th><th>표기명</th><th>slug (주소)</th><th>사례 수</th><th style="width:240px">관리</th></tr></thead><tbody>
+      ${raw(cats.map((cat, i) => {
+        const n = usage[cat.slug] || 0
+        return `<tr>
+        <td style="white-space:nowrap">
+          <form method="POST" action="/admin/case-categories/${esc(cat.slug)}/move" style="display:inline"><input type="hidden" name="dir" value="up"><button class="btn-sm" title="위로" ${i === 0 ? 'disabled style="opacity:.3"' : ''}><i class="fa-solid fa-arrow-up"></i></button></form>
+          <form method="POST" action="/admin/case-categories/${esc(cat.slug)}/move" style="display:inline"><input type="hidden" name="dir" value="down"><button class="btn-sm" title="아래로" ${i === last ? 'disabled style="opacity:.3"' : ''}><i class="fa-solid fa-arrow-down"></i></button></form>
+        </td>
+        <td>
+          <form method="POST" action="/admin/case-categories/${esc(cat.slug)}/rename" style="display:flex;gap:6px;align-items:center">
+            <input type="text" name="name" value="${esc(cat.name)}" required maxlength="30" style="padding:8px 10px;border:1px solid var(--gray-200,#ddd);border-radius:7px;font-size:14px;min-width:160px">
+            <button class="btn-sm btn-outline" type="submit">이름 저장</button>
+          </form>
+        </td>
+        <td><code>${esc(cat.slug)}</code> <a href="/cases?cat=${esc(cat.slug)}" target="_blank" style="font-size:12px;color:var(--gray-400);margin-left:6px"><i class="fa-solid fa-arrow-up-right-from-square"></i></a></td>
+        <td>${n}</td>
+        <td>
+          ${n > 0
+            ? `<button class="btn-sm" disabled title="사례 ${n}건이 사용 중" style="color:var(--gray-400);cursor:not-allowed"><i class="fa-solid fa-trash"></i> 삭제 불가 (${n}건 사용)</button>`
+            : `<form method="POST" action="/admin/case-categories/${esc(cat.slug)}/delete" style="display:inline" onsubmit="return confirm('「${esc(cat.name).replace(/'/g, '')}」 카테고리를 삭제할까요?')"><button class="btn-sm" style="color:#c0392b"><i class="fa-solid fa-trash"></i> 삭제</button></form>`}
+        </td></tr>`
+      }).join(''))}
+      </tbody></table>
+    </div>
+
+    <div class="admin-card">
+      <h2 style="font-size:1.2rem;margin-bottom:16px"><i class="fa-solid fa-plus" style="color:var(--brand-accent)"></i> 카테고리 추가</h2>
+      <form method="POST" action="/admin/case-categories/new" style="display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end">
         <div class="field" style="margin:0"><label>표기명 <span class="req">*</span></label>
           <input type="text" name="name" id="catName" required maxlength="30" placeholder="예: 소아치과"></div>
         <div class="field" style="margin:0"><label>slug (주소용 영문, 비우면 자동) <span style="font-weight:500;color:var(--gray-400);font-size:12px">소문자·숫자·하이픈 2~30자</span></label>

@@ -4,6 +4,7 @@ import { breadcrumbSchema } from '../components/layout'
 import { CLINIC, TREATMENTS, DOCTORS, getDoctor, columnCategoriesForTreatment } from '../data/clinic'
 import { pagerHtml, collectionGraph } from './column'
 import { caseAutoSummary, clipSentences, flatText, validTs, isoOf, kstYmd } from '../lib/column-seo'
+import { caseCategoryName, defaultCaseCategories, type CaseCategory } from '../lib/case-categories'
 
 const BASE = `https://${CLINIC.domain}`
 export const CASE_PER = 12
@@ -29,10 +30,12 @@ export type CaseItem = {
 
 // ============================================================
 // 비포애프터 목록 /cases  (?cat= / ?doctor= 필터)
+//   cats: 관리자가 편집한 비포애프터 카테고리(lib/case-categories.ts) — 필터 순서·이름이 이 목록을 따른다
 // ============================================================
-export function CasesPage(cases: CaseItem[], loggedIn: boolean, filter: { cat?: string; doctor?: string; page?: number }) {
+export function CasesPage(cases: CaseItem[], loggedIn: boolean, filter: { cat?: string; doctor?: string; page?: number }, cats: CaseCategory[] = defaultCaseCategories()) {
   // 분야(?cat=)·의료진(?doctor=) 필터와 ?page=N 은 서버에서 적용 → 검색엔진이 따라갈 수 있는 a 링크 목록
-  const cat = filter.cat && TREATMENTS.some(t => t.slug === filter.cat) ? filter.cat : ''
+  //   관리 목록의 slug + 진료 페이지 slug(진료 페이지의 '비포/애프터' 링크 주소 보호)를 받는다
+  const cat = filter.cat && (cats.some(t => t.slug === filter.cat) || TREATMENTS.some(t => t.slug === filter.cat)) ? filter.cat : ''
   let filtered = [...cases].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
   if (filter.doctor) filtered = filtered.filter(c => c.doctor === filter.doctor)
   if (cat) filtered = filtered.filter(c => c.category === cat)
@@ -42,9 +45,12 @@ export function CasesPage(cases: CaseItem[], loggedIn: boolean, filter: { cat?: 
   const offset = (page - 1) * CASE_PER
   filtered = filtered.slice(offset, offset + CASE_PER)
 
-  const catName = (slug: string) => TREATMENTS.find(t => t.slug === slug)?.name || slug
+  const catName = (slug: string) => caseCategoryName(slug, cats)
+  const escH = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const docName = (slug: string) => DOCTORS.find(d => d.slug === slug)?.name || ''
-  const usedCats = TREATMENTS.filter(t => t.slug === cat || cases.some(c => c.category === t.slug))
+  // 필터: 관리 목록 순서대로, 사례가 있는 카테고리만 (+ 지금 고른 카테고리)
+  const usedCats = cats.filter(t => t.slug === cat || cases.some(c => c.category === t.slug))
+  if (cat && !usedCats.some(t => t.slug === cat)) usedCats.push({ slug: cat, name: catName(cat) })
   const qs = [cat ? `cat=${cat}` : '', filter.doctor ? `doctor=${filter.doctor}` : '', page > 1 ? `page=${page}` : ''].filter(Boolean).join('&')
   const path = `/cases${qs ? `?${qs}` : ''}`
   const pageSuffix = page > 1 ? ` (${page}페이지)` : ''
@@ -63,10 +69,10 @@ export function CasesPage(cases: CaseItem[], loggedIn: boolean, filter: { cat?: 
       <nav class="reveal case-filter" id="caseFilter" aria-label="분야별 진료사례" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:center">
         <a href="/cases" class="tag-pill${!cat ? ' active' : ''}">전체</a>
         ${raw(usedCats.map(t => `
-          <a href="/cases?cat=${t.slug}" class="tag-pill${cat === t.slug ? ' active' : ''}">${t.name}</a>`).join(''))}
+          <a href="/cases?cat=${t.slug}" class="tag-pill${cat === t.slug ? ' active' : ''}">${escH(t.name)}</a>`).join(''))}
         <span id="caseCount" style="margin-left:auto;font-size:13px;color:var(--gray-600)">총 ${total}건</span>
       </nav>
-      ${cat ? raw(`<p class="reveal" style="margin:0 0 22px;font-size:14px;color:var(--gray-600)"><a href="/treatments/${cat}" style="font-weight:700;color:var(--brand-accent)">${catName(cat)} 진료 안내</a> · <a href="/column?cat=${cat}" style="font-weight:700;color:var(--brand-accent)">${catName(cat)} 칼럼</a></p>`) : ''}
+      ${cat && TREATMENTS.some(t => t.slug === cat) ? raw(`<p class="reveal" style="margin:0 0 22px;font-size:14px;color:var(--gray-600)"><a href="/treatments/${cat}" style="font-weight:700;color:var(--brand-accent)">${catName(cat)} 진료 안내</a> · <a href="/column?cat=${cat}" style="font-weight:700;color:var(--brand-accent)">${catName(cat)} 칼럼</a></p>`) : ''}
 
       ${!loggedIn ? html`
         <div class="reveal" style="background:var(--beige-soft);border-radius:var(--radius);padding:20px 24px;margin-bottom:30px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
@@ -238,12 +244,14 @@ function storyLine(c: CaseItem, catName?: (slug: string) => string): string {
 // ============================================================
 // 진료사례 상세 /cases/:id — 개별 URL (텍스트 공개 · After 사진은 로그인 회원만, 의료법 게이트 유지)
 // ============================================================
-export function CaseDetailPage(c: CaseItem, loggedIn: boolean, siblings: CaseItem[], relCols: { slug: string; title: string }[]) {
-  const t = TREATMENTS.find(x => x.slug === c.category)
-  const txName = t?.name || '치과'
+export function CaseDetailPage(c: CaseItem, loggedIn: boolean, siblings: CaseItem[], relCols: { slug: string; title: string }[], cats: CaseCategory[] = defaultCaseCategories()) {
+  const t = TREATMENTS.find(x => x.slug === c.category)   // 진료 페이지 연결(있을 때만)
+  const catName = (s: string) => caseCategoryName(s, cats)
+  const catLabel = c.category ? catName(c.category) : ''  // 표기명: 관리 목록(비포애프터 카테고리) 기준
+  const txName = catLabel || '치과'
   const doc = c.doctor ? getDoctor(c.doctor) : undefined
   const esc = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const title = storyLine(c, (s) => TREATMENTS.find(x => x.slug === s)?.name || s)
+  const title = storyLine(c, catName)
   const before = c.panoBefore || c.intraBefore
   const after = c.panoAfter || c.intraAfter
   const beforeSrc = before ? `/api/case-image/${c.id}/before` : ''
@@ -252,9 +260,9 @@ export function CaseDetailPage(c: CaseItem, loggedIn: boolean, siblings: CaseIte
   const created = validTs(c.createdAt)
   const modified = validTs(c.updatedAt, c.createdAt)
   const pageUrl = `${BASE}/cases/${c.id}`
-  const pageTitle = `${t ? `${t.name} 사례 — ` : ''}${title}${c.period ? ` (${c.period})` : ''}`
+  const pageTitle = `${catLabel ? `${catLabel} 사례 — ` : ''}${title}${c.period ? ` (${c.period})` : ''}`
   const desc = clipSentences(`${title}. ${flatText(c.description) || summary}`, 155, 60)
-  const crumbs = [{ name: '홈', url: '/' }, { name: '진료사례', url: '/cases' }, ...(t ? [{ name: t.name, url: `/cases?cat=${t.slug}` }] : []), { name: title, url: `/cases/${c.id}` }]
+  const crumbs = [{ name: '홈', url: '/' }, { name: '진료사례', url: '/cases' }, ...(catLabel ? [{ name: catLabel, url: `/cases?cat=${c.category}` }] : []), { name: title, url: `/cases/${c.id}` }]
   const bc: any = breadcrumbSchema(crumbs, `${pageUrl}#breadcrumb`); delete bc['@context']
   const physicianId = doc ? `${BASE}/doctors/${doc.slug}#physician` : undefined
   // Review·AggregateRating 없음(의료법). 공개 사진 = 치료 전 사진만 → 이미지도 전 사진만
@@ -279,7 +287,7 @@ export function CaseDetailPage(c: CaseItem, loggedIn: boolean, siblings: CaseIte
     bc,
   ]
   const facts: [string, string][] = [
-    ['진료', t ? `<a href="/treatments/${t.slug}">${esc(t.name)}</a>` : ''],
+    ['진료', t ? `<a href="/treatments/${t.slug}">${esc(catLabel)}</a>` : esc(catLabel)],
     ['치료 기간', esc(c.period || '')],
     ['담당', doc ? `<a href="/doctors/${doc.slug}">${esc(doc.name)} ${esc(doc.role)}</a>` : ''],
   ]
@@ -313,7 +321,7 @@ export function CaseDetailPage(c: CaseItem, loggedIn: boolean, siblings: CaseIte
 
       ${siblings.length || relCols.length ? html`
       <div class="grid-2" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px;margin-top:50px">
-        ${siblings.length ? html`<div class="inlink-box"><h3><i class="fa-solid fa-images text-mint"></i> ${txName} 다른 사례</h3>${raw(siblings.map(s => `<a href="/cases/${esc(s.id)}"><span>${esc(storyLine(s, (x) => TREATMENTS.find(y => y.slug === x)?.name || x))}</span><i class="fa-solid fa-arrow-right" style="font-size:12px"></i></a>`).join(''))}</div>` : ''}
+        ${siblings.length ? html`<div class="inlink-box"><h3><i class="fa-solid fa-images text-mint"></i> ${txName} 다른 사례</h3>${raw(siblings.map(s => `<a href="/cases/${esc(s.id)}"><span>${esc(storyLine(s, catName))}</span><i class="fa-solid fa-arrow-right" style="font-size:12px"></i></a>`).join(''))}</div>` : ''}
         ${relCols.length ? html`<div class="inlink-box"><h3><i class="fa-solid fa-pen-nib text-mint"></i> ${txName} 관련 칼럼</h3>${raw(relCols.map(r => `<a href="/column/${esc(r.slug)}"><span>${esc(r.title)}</span><i class="fa-solid fa-arrow-right" style="font-size:12px"></i></a>`).join(''))}</div>` : ''}
       </div>` : ''}
     </div>
@@ -324,7 +332,7 @@ export function CaseDetailPage(c: CaseItem, loggedIn: boolean, siblings: CaseIte
     description: desc,
     path: `/cases/${c.id}`,
     ogType: 'article',
-    article: { published: isoOf(created), modified: isoOf(modified), section: t?.name },
+    article: { published: isoOf(created), modified: isoOf(modified), section: catLabel || undefined },
     ogImage: undefined, // 사례 사진은 OG 공유 미리보기에 쓰지 않음(사이트 기본 이미지)
     schema: [{ '@context': 'https://schema.org', '@graph': graph }],
   }, body)

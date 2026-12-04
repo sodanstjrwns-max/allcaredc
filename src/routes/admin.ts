@@ -7,11 +7,12 @@ import { notifySearchEngines } from '../lib/indexnow'
 import {
   AdminLogin, AdminDashboard, AdminReservations, AdminMembers, AdminCases, AdminCaseForm,
   AdminColumns, AdminColumnForm, AdminNotices, AdminNoticeForm,
-  AdminEvents, AdminEventForm, AdminPricing, AdminColumnCategories, AdminSettings, AdminSchedule,
+  AdminEvents, AdminEventForm, AdminPricing, AdminColumnCategories, AdminCaseCategories, AdminSettings, AdminSchedule,
 } from '../pages/admin'
 import { getNotifySettings, saveNotifySettings, sendTelegram, notifyNewReservation } from '../lib/notify'
 import { getSchedule, saveSchedule, daysInMonth, defaultState, kstYm, validYm, scheduleVersion, DAY_STATES, cleanCustom, type DayState } from '../lib/schedule'
 import { getColumnCategories, saveColumnCategories, slugifyCategory, CATEGORY_SLUG_RE } from '../lib/column-categories'
+import { getCaseCategories, saveCaseCategories, caseCategoryName } from '../lib/case-categories'
 import { loadPriceTable, savePriceTable } from '../lib/pricing'
 import type { PriceGroup } from '../data/clinic'
 import { fetchSiteStats, renderStatsPage, isValidStatsKey } from './stats'
@@ -151,9 +152,9 @@ admin.post('/upload-image', async (c) => {
 // ── 비포애프터 ──
 admin.get('/cases', async (c) => {
   const items = await listCollection<CaseItem>(c.env, 'cases')
-  return c.html(AdminCases(items, await viewsMap(c.env, 'case', items)).toString())
+  return c.html(AdminCases(items, await viewsMap(c.env, 'case', items), await getCaseCategories(c.env)).toString())
 })
-admin.get('/cases/new', (c) => c.html(AdminCaseForm().toString()))
+admin.get('/cases/new', async (c) => c.html(AdminCaseForm(undefined, await getCaseCategories(c.env)).toString()))
 admin.post('/cases/new', async (c) => {
   const form = await c.req.parseBody()
   const id = uid('case_')
@@ -195,7 +196,7 @@ admin.get('/cases/:id/edit', async (c) => {
   const items = await listCollection<CaseItem>(c.env, 'cases')
   const item = items.find(x => x.id === c.req.param('id'))
   if (!item) return c.notFound()
-  return c.html(AdminCaseForm(item).toString())
+  return c.html(AdminCaseForm(item, await getCaseCategories(c.env)).toString())
 })
 admin.post('/cases/:id/edit', async (c) => {
   const id = c.req.param('id')
@@ -357,6 +358,80 @@ admin.post('/column-categories/:slug/move', async (c) => {
   ;[cats[i], cats[j]] = [cats[j], cats[i]]
   await saveColumnCategories(c.env, cats.map((x, k) => ({ ...x, sort: k })))
   return catRedirect(c, 'ok=moved')
+})
+
+// ── 비포애프터 카테고리 (2026-12-04 권민수 원장 요청: 칼럼 카테고리와 똑같이 추가·이름 변경·삭제·순서) ──
+//   R2 data/case-categories.json — 저장본이 없으면 기본값(그동안 고정이던 진료 목록)을 그대로 씀(lib/case-categories.ts)
+//   이름 변경은 표기명만 바뀌고 사례의 category slug·주소(/cases?cat=slug)는 그대로
+//   사례가 1건이라도 속한 카테고리는 삭제 불가(사례 수를 알려 줌) — 칼럼 카테고리와 같은 규칙
+//   저장(POST) 뒤 첫 화면 캐시 삭제는 index.tsx 공통 미들웨어가 처리, /cases 는 캐시하지 않는 화면
+async function caseCategoryUsage(env: Bindings): Promise<Record<string, number>> {
+  const cases = await listCollection<CaseItem>(env, 'cases')
+  const usage: Record<string, number> = {}
+  for (const x of cases) usage[x.category] = (usage[x.category] || 0) + 1
+  return usage
+}
+const caseCatRedirect = (c: any, q: string) => c.redirect(`/admin/case-categories?${q}`)
+const cleanCatName = (v: any) => String(v || '').replace(/[<>]/g, '').trim().slice(0, 30)
+admin.get('/case-categories', async (c) => {
+  const ok = c.req.query('ok'), error = c.req.query('error')
+  const cats = await getCaseCategories(c.env)
+  const MSG: Record<string, string> = {
+    added: '카테고리를 추가했습니다.', renamed: '이름을 저장했습니다.', deleted: '카테고리를 삭제했습니다.', moved: '순서를 변경했습니다.',
+    slug: 'slug 형식이 올바르지 않습니다 (영문 소문자·숫자·하이픈 2~30자). 한글 이름만으로 변환이 안 되면 slug를 직접 입력해 주세요.',
+    dup: '이미 같은 slug의 카테고리가 있습니다.', name: '표기명을 입력해 주세요.',
+    notfound: '해당 카테고리를 찾을 수 없습니다.', last: '마지막 남은 카테고리는 삭제할 수 없습니다.',
+  }
+  let errMsg = error ? MSG[error] || '처리하지 못했습니다.' : undefined
+  if (error === 'inuse') {
+    const slug = String(c.req.query('slug') || ''), n = Number(c.req.query('n')) || 0
+    errMsg = `「${caseCategoryName(slug, cats)}」 카테고리에 사례 ${n}건이 있어 삭제할 수 없습니다. 먼저 해당 사례의 카테고리를 다른 카테고리로 옮겨 주세요.`
+  }
+  return c.html(AdminCaseCategories(cats, await caseCategoryUsage(c.env), { ok: ok ? MSG[ok] : undefined, error: errMsg }).toString())
+})
+admin.post('/case-categories/new', async (c) => {
+  const form = await c.req.parseBody()
+  const name = cleanCatName(form.name)
+  if (!name) return caseCatRedirect(c, 'error=name')
+  const slug = (String(form.slug || '').trim().toLowerCase() || slugifyCategory(name))
+  if (!CATEGORY_SLUG_RE.test(slug)) return caseCatRedirect(c, 'error=slug')
+  const cats = await getCaseCategories(c.env)
+  if (cats.some(x => x.slug === slug)) return caseCatRedirect(c, 'error=dup')
+  await saveCaseCategories(c.env, [...cats, { slug, name, sort: cats.length }])
+  return caseCatRedirect(c, 'ok=added')
+})
+admin.post('/case-categories/:slug/rename', async (c) => {
+  const form = await c.req.parseBody()
+  const name = cleanCatName(form.name)
+  if (!name) return caseCatRedirect(c, 'error=name')
+  const cats = await getCaseCategories(c.env)
+  const i = cats.findIndex(x => x.slug === c.req.param('slug'))
+  if (i < 0) return caseCatRedirect(c, 'error=notfound')
+  cats[i] = { ...cats[i], name }   // 표기명만 변경 — 기존 사례의 category slug는 그대로
+  await saveCaseCategories(c.env, cats)
+  return caseCatRedirect(c, 'ok=renamed')
+})
+admin.post('/case-categories/:slug/delete', async (c) => {
+  const slug = c.req.param('slug')
+  const cats = await getCaseCategories(c.env)
+  if (!cats.some(x => x.slug === slug)) return caseCatRedirect(c, 'error=notfound')
+  if (cats.length <= 1) return caseCatRedirect(c, 'error=last')
+  const n = (await caseCategoryUsage(c.env))[slug] || 0
+  if (n > 0) return caseCatRedirect(c, `error=inuse&slug=${encodeURIComponent(slug)}&n=${n}`)
+  await saveCaseCategories(c.env, cats.filter(x => x.slug !== slug))
+  return caseCatRedirect(c, 'ok=deleted')
+})
+admin.post('/case-categories/:slug/move', async (c) => {
+  const form = await c.req.parseBody()
+  const dir = String(form.dir) === 'up' ? -1 : 1
+  const cats = await getCaseCategories(c.env)
+  const i = cats.findIndex(x => x.slug === c.req.param('slug'))
+  if (i < 0) return caseCatRedirect(c, 'error=notfound')
+  const j = i + dir
+  if (j < 0 || j >= cats.length) return caseCatRedirect(c, 'ok=moved')
+  ;[cats[i], cats[j]] = [cats[j], cats[i]]
+  await saveCaseCategories(c.env, cats.map((x, k) => ({ ...x, sort: k })))
+  return caseCatRedirect(c, 'ok=moved')
 })
 
 // ── 공지 ──
