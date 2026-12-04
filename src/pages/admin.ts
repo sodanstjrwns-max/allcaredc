@@ -1,7 +1,7 @@
 import { html, raw } from 'hono/html'
 import { STYLE_V, APP_V } from '../lib/asset-version'
 import { CLINIC, TREATMENTS, DOCTORS, COLUMN_CATEGORIES, columnCategoryName, type PriceGroup, type ColumnCategory } from '../data/clinic'
-import { eventStatus } from './event'
+import { eventStatus, popupEvents } from './event'
 import { POPUP_MAX, kstToday, allActivePopupNotices } from './notice'
 import { isLive, msToKstInput } from '../lib/store'
 import { type Schedule, daysInMonth, stateOf, defaultState, scheduleVersion, isHoliday, DAY_STATES, CAL_W, CAL_H, CUSTOM_LABEL_MAX } from '../lib/schedule'
@@ -1060,6 +1060,7 @@ export function AdminNoticeForm(n?: any, activePopupCount = 0, msg?: string) {
 
 // ── 이벤트 관리 ──
 export function AdminEvents(items: any[], views: Record<string, number> = {}) {
+  const onPopup = new Set(popupEvents(items).map(e => e.id)) // 고정 + 게시 + 진행중 → 홈 팝업 (2026-12-04)
   return adminShell('events', '이벤트', html`
     <div class="admin-head"><h1>이벤트</h1><a href="/admin/events/new" class="btn btn-primary btn-sm"><i class="fa-solid fa-plus"></i> 새 이벤트</a></div>
     <div class="admin-card">
@@ -1078,7 +1079,10 @@ export function AdminEvents(items: any[], views: Record<string, number> = {}) {
         <td><span class="badge" style="${badge}">${st.label}</span></td>
         <td>${pubBadge(e)}</td>
         <td><i class="fa-regular fa-eye" style="color:var(--gray-600);font-size:12px"></i> ${views[e.id] || 0}</td>
-        <td>${e.pinned ? '<span class="badge new">고정</span>' : '-'}</td>
+        <td style="white-space:nowrap">${!e.pinned ? '-'
+          : onPopup.has(e.id) ? '<span class="badge popup-live" title="진행 기간 동안 홈 화면 팝업에 함께 표시됩니다"><i class="fa-solid fa-bell" style="font-size:10px;margin-right:4px"></i>고정 · 팝업 노출중</span>'
+          : st.key === 'upcoming' && isLive(e) ? `<span class="badge new" title="시작일부터 홈 화면 팝업에 표시됩니다">고정 · ${esc(e.startDate)}부터 팝업</span>`
+          : '<span class="badge new">고정</span>'}</td>
         <td style="white-space:nowrap">
           <a href="/admin/events/${e.id}/edit" class="btn-sm" style="color:var(--gold,#b08d57)">수정</a>
           <form method="POST" action="/admin/events/${e.id}/delete" style="display:inline" onsubmit="return confirm('삭제?')"><button class="btn-sm" style="color:#c0392b">삭제</button></form>
@@ -1111,7 +1115,8 @@ export function AdminEventForm(ev?: any) {
         </div>
         <div class="field"><label>또는 이미지 URL</label><input name="image" placeholder="(선택)" value="${raw(e(ev?.image))}"></div>
 
-        <div class="field"><label class="checkbox-row"><input type="checkbox" name="pinned" ${ev?.pinned ? 'checked' : ''}> <span>상단 고정 (대표 이벤트 · 진행중 우선 노출)</span></label></div>
+        <div class="field"><label class="checkbox-row"><input type="checkbox" name="pinned" ${ev?.pinned ? 'checked' : ''}> <span>상단 고정 (대표 이벤트 · 홈 화면 팝업으로 띄우기)</span></label>
+          <p style="margin:6px 0 0;font-size:13px;color:var(--gray-600,#777)"><i class="fa-solid fa-bell" style="color:var(--gold,#b08d57);margin-right:5px"></i>고정한 이벤트는 이벤트 목록 맨 위에 오고, <strong>진행 기간 동안 홈 화면 팝업</strong>에 공지 팝업과 함께 뜹니다. 고정을 풀거나 종료일이 지나면 팝업에서 내려갑니다. (저장 후 1~2분 안에 반영)</p></div>
 
         <div style="background:var(--ivory-2,#f6f1e8);border:1px solid var(--line);border-radius:8px;padding:14px 16px;font-size:13px;color:var(--gray-600,#777);margin-bottom:18px">
           <i class="fa-solid fa-circle-info" style="color:var(--gold,#b08d57);margin-right:6px"></i>

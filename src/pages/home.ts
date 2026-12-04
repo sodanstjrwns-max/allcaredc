@@ -26,7 +26,8 @@ function sectionHead(label: string, title: string, lead?: string, center = true)
   </header>`
 }
 
-type HomePopup = { id: string; title: string; body: string; image?: string; href?: string; poster?: boolean }
+// kind 'event': 관리자에서 '상단 고정'한 진행중 이벤트 (2026-12-04) — 같은 카드 디자인, 머리표만 '이벤트'
+type HomePopup = { id: string; title: string; body: string; image?: string; href?: string; poster?: boolean; kind?: 'event' }
 
 const escAttr = (s: unknown) => String(s ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -50,10 +51,10 @@ function noticePopCard(p: HomePopup): string {
     </div>`
   return `
     <div class="np-card" id="np-card-${id}" data-pop-id="${id}" role="group" aria-labelledby="np-title-${id}">
-      <button type="button" class="np-x" data-np-act="close" aria-label="${escAttr(p.title)} 공지 닫기"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      <button type="button" class="np-x" data-np-act="close" aria-label="${escAttr(p.title)} ${p.kind === 'event' ? '이벤트' : '공지'} 닫기"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
       ${p.image ? `<a href="${href}" class="np-img"><img src="${escAttr(p.image)}" alt="${escAttr(p.title)}" loading="lazy"></a>` : ''}
       <div class="np-body">
-        <span class="np-label"><i class="fa-solid fa-bullhorn" aria-hidden="true"></i> 공지사항</span>
+        <span class="np-label">${p.kind === 'event' ? '<i class="fa-solid fa-gift" aria-hidden="true"></i> 이벤트' : '<i class="fa-solid fa-bullhorn" aria-hidden="true"></i> 공지사항'}</span>
         <h3 class="np-title" id="np-title-${id}">${escAttr(p.title)}</h3>
         <p class="np-text">${escAttr(text)}</p>
         <a href="${href}" class="btn btn-primary np-more">자세히 보기 <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>

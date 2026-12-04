@@ -48,9 +48,12 @@ export function kstToday(): string {
   return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)
 }
 
+/** 팝업 노출 순서 값 (비어 있으면 9999 = 순서 지정한 것들 뒤) */
+export const popupOrd = (n: { popupOrder?: number }) => (typeof n.popupOrder === 'number' && isFinite(n.popupOrder) ? n.popupOrder : 9999)
+
 /** 노출 조건을 만족하는 팝업 공지 전체 (popup=true, 종료일 미경과) — 고정 우선 → 최신순 */
 export function allActivePopupNotices(notices: Notice[], today = kstToday()): Notice[] {
-  const ord = (n: Notice) => (typeof n.popupOrder === 'number' && isFinite(n.popupOrder) ? n.popupOrder : 9999)
+  const ord = popupOrd
   return notices
     .filter(n => n.popup && isLive(n) && (!n.popupStart || n.popupStart <= today) && (!n.popupUntil || n.popupUntil >= today))
     .sort((a, b) => ord(a) - ord(b) || (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.createdAt - a.createdAt)

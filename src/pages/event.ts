@@ -2,6 +2,8 @@ import { html, raw } from 'hono/html'
 import { Page, PageHero } from '../components/page'
 import { breadcrumbSchema } from '../components/layout'
 import { CLINIC } from '../data/clinic'
+import { isLive } from '../lib/store'
+import { kstToday } from './notice'
 
 export type EventItem = {
   id: string
@@ -18,12 +20,17 @@ export type EventItem = {
   createdAt: number
 }
 
-/** 이벤트 상태 계산 */
-export function eventStatus(e: EventItem): { key: 'upcoming' | 'ongoing' | 'ended'; label: string } {
-  const today = new Date().toISOString().slice(0, 10)
+/** 이벤트 상태 계산 — 날짜는 한국 시간 기준 (이전엔 UTC 라 오전 9시 전까지 하루 어긋남) */
+export function eventStatus(e: EventItem, today = kstToday()): { key: 'upcoming' | 'ongoing' | 'ended'; label: string } {
   if (e.startDate && e.startDate > today) return { key: 'upcoming', label: '진행 예정' }
   if (e.endDate && e.endDate < today) return { key: 'ended', label: '종료' }
   return { key: 'ongoing', label: '진행중' }
+}
+
+/** 홈 팝업에 함께 띄울 이벤트 (2026-12-04 권민수 원장: '이벤트 고정 시 팝업이 안 뜸')
+ *  관리자에서 '상단 고정'한 이벤트 중 게시 중이고 진행 기간 안(한국 날짜)인 것만. 진행 예정·종료는 빼고, 기간이 되면 자동으로 뜨고 내려감 */
+export function popupEvents(events: EventItem[], today = kstToday()): EventItem[] {
+  return events.filter(e => e.pinned && isLive(e) && eventStatus(e, today).key === 'ongoing')
 }
 
 /** 진행중/예정 이벤트만, 고정·최신 우선 정렬 */

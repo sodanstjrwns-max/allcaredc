@@ -11,8 +11,8 @@ import { EncyclopediaPage, EncyclopediaDetailPage } from './pages/encyclopedia'
 import { ENCYCLOPEDIA_MERGED } from './data/encyclopedia-terms'
 import { ColumnIndex, ColumnDetail, Column, COLUMN_PER } from './pages/column'
 import { getColumnCategories } from './lib/column-categories'
-import { NoticeIndex, NoticeDetail, Notice, activePopupNotices, PREVIEW_TOKEN_RE } from './pages/notice'
-import { EventIndex, EventDetail, EventItem } from './pages/event'
+import { NoticeIndex, NoticeDetail, Notice, allActivePopupNotices, popupOrd, PREVIEW_TOKEN_RE } from './pages/notice'
+import { EventIndex, EventDetail, EventItem, popupEvents } from './pages/event'
 import { MissionPage, DirectionsPage, PricingPage } from './pages/static-pages'
 import { SeoHealthPage } from './pages/seo-health'
 import { Page } from './components/page'
@@ -182,9 +182,14 @@ app.get('/seo-health', (c) => c.html(SeoHealthPage().toString()))
 
 // ════════════════ 공개 페이지 ════════════════
 app.get('/', (c) => edgeHtml(c, async () => {
-  const notices = await listPublic<Notice>(c.env, 'notices')
-  const pops: { id: string; title: string; body: string; image?: string; href?: string; poster?: boolean }[] =
-    activePopupNotices(notices).map(p => ({ id: p.id, title: p.title, body: p.body, image: p.image }))
+  const [notices, events] = await Promise.all([listPublic<Notice>(c.env, 'notices'), listPublic<EventItem>(c.env, 'events')])
+  // 팝업 공지 + '상단 고정' 이벤트(진행 기간 안) — 2026-12-04 권민수 원장 '이벤트 고정 시 팝업이 안 뜸'
+  //   공지와 같은 규칙으로 한 줄 세움: 노출 순서 숫자 → 고정 → 최신. 고정 이벤트는 순서 없는 고정 항목
+  const pops: { id: string; title: string; body: string; image?: string; href?: string; poster?: boolean; kind?: 'event' }[] = [
+    ...allActivePopupNotices(notices).map(p => ({ id: p.id, title: p.title, body: p.body, image: p.image, ord: popupOrd(p), pinned: !!p.pinned, at: p.createdAt })),
+    ...popupEvents(events).map(e => ({ id: e.id, title: e.title, body: e.summary || e.body, image: e.image, href: `/events/${encodeURIComponent(e.id)}`, kind: 'event' as const, ord: 9999, pinned: true, at: e.createdAt })),
+  ].sort((a, b) => a.ord - b.ord || Number(b.pinned) - Number(a.pinned) || b.at - a.at)
+    .map(({ ord, pinned, at, ...p }) => p)
   // 진료일정 팝업 (관리자 '진료일정'에서 이 달을 팝업으로 지정한 경우, 그 달 동안 맨 앞에)
   try {
     const sc = await getSchedule(c.env), ym = kstYm()
